@@ -49,6 +49,18 @@ async def _lists_loop(engine: RouterEngine, lists: ListManager, monitor: Service
             await monitor.send_tg_alert(f"⚠️ <b>AWG-Router:</b> ошибка обновления списков GitHub: <code>{exc}</code>")
 
 
+async def _fast_dns_loop(engine: RouterEngine, lists: ListManager) -> None:
+    while True:
+        await asyncio.sleep(600)
+        try:
+            updated = await lists.refresh_fast_domains()
+            if updated and engine.is_running:
+                direct_cidrs, vpn_cidrs = updated
+                engine.apply_sets(direct_cidrs, vpn_cidrs)
+        except Exception as exc:
+            logger.debug("Fast DNS refresh warning: %s", exc)
+
+
 async def _monitor_loop(monitor: ServiceMonitor) -> None:
     await asyncio.sleep(5)
     while True:
@@ -56,7 +68,7 @@ async def _monitor_loop(monitor: ServiceMonitor) -> None:
             await monitor.run_checks()
         except Exception as exc:
             logger.warning("Monitor check failed: %s", exc)
-        await asyncio.sleep(300)
+        await asyncio.sleep(120)
 
 
 async def main() -> None:
@@ -71,7 +83,9 @@ async def main() -> None:
 
     engine = RouterEngine(data_dir=data_dir)
     lists = ListManager(data_dir=data_dir)
-    monitor = ServiceMonitor(engine=engine, tg_token=tg_token, tg_chat_id=tg_chat_id)
+    monitor = ServiceMonitor(
+        engine=engine, lists=lists, data_dir=data_dir, tg_token=tg_token, tg_chat_id=tg_chat_id
+    )
 
     raw_cfg_path = data_dir / "tunnel_input.txt"
     if raw_cfg_path.exists():
@@ -96,6 +110,7 @@ async def main() -> None:
 
     bg_tasks = [
         asyncio.create_task(_lists_loop(engine, lists, monitor)),
+        asyncio.create_task(_fast_dns_loop(engine, lists)),
         asyncio.create_task(_monitor_loop(monitor)),
     ]
 

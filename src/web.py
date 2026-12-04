@@ -146,7 +146,12 @@ def create_app(
 
         logs_text = "\n".join(list(log_buffer)[-45:]) if log_buffer else "Логи пока пусты"
         banner = f'<div class="banner">{html.escape(msg)}</div>' if msg else ""
-        status_badge = '<span class="ok">АКТИВЕН (awg0)</span>' if is_up else '<span class="err">ОСТАНОВЛЕН</span>'
+        if not is_up:
+            status_badge = '<span class="err">ОСТАНОВЛЕН</span>'
+        elif monitor.tunnel_ip == "недоступен":
+            status_badge = '<span class="err">НЕТ СВЯЗИ (awg0)</span>'
+        else:
+            status_badge = '<span class="ok">АКТИВЕН (awg0)</span>'
 
         return f"""<!DOCTYPE html>
 <html lang="ru">

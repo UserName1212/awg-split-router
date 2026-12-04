@@ -98,7 +98,15 @@ class RouterEngine:
         logger.info("AWG tunnel %s stopped", IFACE)
 
     def ensure_nft_skeleton(self) -> None:
-        """Create nftables table with direct_cidrs bypass and vpn_cidrs fwmark."""
+        """Create nftables table cleanly without duplicating rules."""
+        # Check if table already exists; if so, flush chains before re-adding rules
+        exists = self._run(["nft", "list", "table", "inet", NFT_TABLE], check=False).returncode == 0
+        flush_block = ""
+        if exists:
+            flush_block = f"""
+flush chain inet {NFT_TABLE} prerouting
+flush chain inet {NFT_TABLE} output
+"""
         script = f"""
 table inet {NFT_TABLE} {{
     set direct_cidrs {{
@@ -112,19 +120,21 @@ table inet {NFT_TABLE} {{
     }}
     chain prerouting {{
         type filter hook prerouting priority mangle; policy accept;
-        iifname {{ "lo", "{IFACE}" }} return
-        ip daddr @direct_cidrs return
-        ip daddr @vpn_cidrs meta mark set {FWMARK}
     }}
     chain output {{
         type route hook output priority mangle; policy accept;
-        oifname {{ "lo", "{IFACE}" }} return
-        tcp sport 2222 return
-        tcp sport 8010 return
-        ip daddr @direct_cidrs return
-        ip daddr @vpn_cidrs meta mark set {FWMARK}
     }}
 }}
+{flush_block}
+add rule inet {NFT_TABLE} prerouting iifname {{ "lo", "{IFACE}" }} return
+add rule inet {NFT_TABLE} prerouting ip daddr @direct_cidrs return
+add rule inet {NFT_TABLE} prerouting ip daddr @vpn_cidrs meta mark set {FWMARK}
+
+add rule inet {NFT_TABLE} output oifname {{ "lo", "{IFACE}" }} return
+add rule inet {NFT_TABLE} output tcp sport 2222 return
+add rule inet {NFT_TABLE} output tcp sport 8010 return
+add rule inet {NFT_TABLE} output ip daddr @direct_cidrs return
+add rule inet {NFT_TABLE} output ip daddr @vpn_cidrs meta mark set {FWMARK}
 """
         self._run(["nft", "-f", "-"], input_text=script)
 

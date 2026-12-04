@@ -16,6 +16,16 @@ PRESET_SOURCES: dict[str, dict] = {
         "cidr_urls": [
             "https://core.telegram.org/resources/cidr.txt",
         ],
+        "static_cidrs": [
+            "91.108.4.0/22",
+            "91.108.8.0/22",
+            "91.108.12.0/22",
+            "91.108.16.0/22",
+            "91.108.20.0/22",
+            "91.108.56.0/22",
+            "149.154.160.0/20",
+            "185.76.151.0/24",
+        ],
         "domain_urls": [],
         "static_domains": [
             "api.telegram.org",
@@ -161,6 +171,9 @@ class ListManager:
         self.last_error: str | None = None
         self.active_vpn_cidrs: set[str] = set()
         self.active_direct_cidrs: set[str] = set()
+        self._base_vpn_cidrs: set[str] = set()
+        self._base_direct_cidrs: set[str] = set()
+        self._rolling_vpn_ips: set[str] = set()
         self._load_state()
 
     def _load_state(self) -> None:
@@ -295,6 +308,8 @@ class ListManager:
             for key, preset in PRESET_SOURCES.items():
                 if not self.enabled_presets.get(key):
                     continue
+                for c in preset.get("static_cidrs", []):
+                    vpn_cidrs.add(c)
                 for url in preset["cidr_urls"]:
                     lines = await self._fetch_lines(session, url)
                     c, _ = self._split_cidrs_and_domains(lines)
@@ -306,10 +321,18 @@ class ListManager:
                     vpn_domains.extend(d)
                 vpn_domains.extend(preset.get("static_domains", []))
 
+        self._base_vpn_cidrs = set(vpn_cidrs)
+        self._base_direct_cidrs = set(direct_cidrs)
+
         resolved_vpn = await self._resolve_domains(vpn_domains, limit=1400)
         resolved_direct = await self._resolve_domains(direct_domains, limit=300)
 
-        vpn_cidrs.update(resolved_vpn)
+        self._rolling_vpn_ips.update(resolved_vpn)
+        # Cap rolling IP cache to 15000 entries to prevent unbounded growth
+        if len(self._rolling_vpn_ips) > 15000:
+            self._rolling_vpn_ips = set(list(self._rolling_vpn_ips)[-15000:])
+
+        vpn_cidrs.update(self._rolling_vpn_ips)
         direct_cidrs.update(resolved_direct)
         # Ensure direct IPs are never overwritten by vpn_cidrs
         vpn_cidrs -= direct_cidrs
@@ -323,6 +346,36 @@ class ListManager:
             "domains_resolved": len(resolved_vpn) + len(resolved_direct),
         }
         self.save_state()
+        return direct_cidrs, vpn_cidrs
+
+    async def refresh_fast_domains(self) -> tuple[set[str], set[str]] | None:
+        """Quickly re-resolve static & custom domains (for CDN/GeoDNS IP rotation) and merge."""
+        if not self._base_vpn_cidrs and not self.active_vpn_cidrs:
+            return None
+        fast_domains: list[str] = []
+        for svc in self.custom_services:
+            if svc.get("enabled"):
+                _, d = self._split_cidrs_and_domains(svc.get("entries", []))
+                fast_domains.extend(d)
+        _, cd = self._split_cidrs_and_domains(self.custom_vpn_entries)
+        fast_domains.extend(cd)
+        for key, preset in PRESET_SOURCES.items():
+            if self.enabled_presets.get(key):
+                fast_domains.extend(preset.get("static_domains", []))
+
+        if not fast_domains:
+            return None
+        new_ips = await self._resolve_domains(fast_domains, limit=400)
+        before = len(self._rolling_vpn_ips)
+        self._rolling_vpn_ips.update(new_ips)
+        if len(self._rolling_vpn_ips) == before:
+            return None
+
+        vpn_cidrs = set(self._base_vpn_cidrs or self.active_vpn_cidrs) | self._rolling_vpn_ips
+        direct_cidrs = set(self.active_direct_cidrs)
+        vpn_cidrs -= direct_cidrs
+        self.active_vpn_cidrs = vpn_cidrs
+        self.last_stats["vpn_cidrs"] = len(vpn_cidrs)
         return direct_cidrs, vpn_cidrs
 
     async def check_route(self, target: str) -> dict:
