@@ -26,7 +26,9 @@ PRESET_SOURCES: dict[str, dict] = {
             "149.154.160.0/20",
             "185.76.151.0/24",
         ],
-        "domain_urls": [],
+        "domain_urls": [
+            "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Services/telegram.lst",
+        ],
         "static_domains": [
             "api.telegram.org",
             "web.telegram.org",
@@ -37,23 +39,40 @@ PRESET_SOURCES: dict[str, dict] = {
         "default_enabled": True,
     },
     "youtube": {
-        "name": "YouTube & Google Video",
+        "name": "YouTube & YouTube Music",
         "cidr_urls": [],
-        "domain_urls": [],
+        "goog_json_urls": [
+            "https://www.gstatic.com/ipranges/goog.json",
+        ],
+        "domain_urls": [
+            "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Services/youtube.lst",
+        ],
         "static_domains": [
             "youtube.com",
             "www.youtube.com",
+            "music.youtube.com",
             "youtu.be",
             "googlevideo.com",
+            "redirector.googlevideo.com",
+            "manifest.googlevideo.com",
+            "youtubei.googleapis.com",
             "ytimg.com",
+            "s.ytimg.com",
+            "i.ytimg.com",
             "ggpht.com",
+            "yt3.ggpht.com",
+            "lh3.googleusercontent.com",
         ],
         "default_enabled": True,
     },
     "discord": {
         "name": "Discord",
-        "cidr_urls": [],
-        "domain_urls": [],
+        "cidr_urls": [
+            "https://raw.githubusercontent.com/1andrevich/Re-filter-lists/main/discord_ips.lst",
+        ],
+        "domain_urls": [
+            "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Services/discord.lst",
+        ],
         "static_domains": [
             "discord.com",
             "discord.gg",
@@ -68,6 +87,7 @@ PRESET_SOURCES: dict[str, dict] = {
         "cidr_urls": [],
         "domain_urls": [
             "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Categories/geoblock.lst",
+            "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Services/google_ai.lst",
         ],
         "static_domains": [
             "api.openai.com",
@@ -81,7 +101,9 @@ PRESET_SOURCES: dict[str, dict] = {
     "meta": {
         "name": "Meta (Instagram / Facebook)",
         "cidr_urls": [],
-        "domain_urls": [],
+        "domain_urls": [
+            "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Services/meta.lst",
+        ],
         "static_domains": [
             "instagram.com",
             "www.instagram.com",
@@ -94,14 +116,18 @@ PRESET_SOURCES: dict[str, dict] = {
     "twitter": {
         "name": "X (Twitter)",
         "cidr_urls": [],
-        "domain_urls": [],
+        "domain_urls": [
+            "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Services/twitter.lst",
+        ],
         "static_domains": ["x.com", "twitter.com", "t.co", "twimg.com"],
         "default_enabled": True,
     },
     "tiktok": {
         "name": "TikTok",
         "cidr_urls": [],
-        "domain_urls": [],
+        "domain_urls": [
+            "https://raw.githubusercontent.com/itdoginfo/allow-domains/main/Services/tiktok.lst",
+        ],
         "static_domains": ["tiktok.com", "www.tiktok.com", "tiktokcdn.com", "musical.ly"],
         "default_enabled": False,
     },
@@ -314,6 +340,16 @@ class ListManager:
                     lines = await self._fetch_lines(session, url)
                     c, _ = self._split_cidrs_and_domains(lines)
                     vpn_cidrs.update(c)
+                for url in preset.get("goog_json_urls", []):
+                    try:
+                        async with session.get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                            if resp.status == 200:
+                                data = await resp.json(content_type=None)
+                                for pref in data.get("prefixes", []):
+                                    if "ipv4Prefix" in pref:
+                                        vpn_cidrs.add(pref["ipv4Prefix"])
+                    except Exception as exc:
+                        logger.warning("Failed to fetch goog_json %s: %s", url, exc)
                 for url in preset["domain_urls"]:
                     lines = await self._fetch_lines(session, url)
                     c, d = self._split_cidrs_and_domains(lines)
